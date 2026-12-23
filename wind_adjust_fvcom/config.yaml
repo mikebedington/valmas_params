@@ -1,0 +1,82 @@
+# Small TEST configuration: coarse bins (15 speeds x 4 directions), a
+# 1 x 0.6 degree subset of elements and the 2025 fleet, to check the pipeline
+# end to end on a laptop (~10-20 min, ~3 GB per worker). The production
+# configs are config_present.yaml and config_future.yaml.
+# All paths are relative to the directory the scripts are run from.
+
+paths:
+  turbine_locations: data/turbine_locations.csv
+  definitions_dir: definitions
+  # FVCOM grid the deficits are computed on (element centres, lonc/latc).
+  model_grid_file: data/new_restart_grid.nc
+  # Per wind-speed results, deficit(point, dir), written by run_make_deficits.py
+  # (one file per --speed-index) before being assembled into grid_output_file.
+  partial_dir: partials/test
+  # Final deficit(nele, spd, dir) file written by run_assemble_partials.py.
+  grid_output_file: outputs/test/deficit_on_grid.nc
+  # grid_output_file with far-field and over-land wakes removed by
+  # run_mask_deficits.py - the one to apply to the forcing.
+  masked_output_file: outputs/test/deficit_on_grid_masked.nc
+
+points:
+  # CRS PyWake runs in. 'model' = the FVCOM grid's own projection
+  # (CoordinateProjection: UTM 31N for the new grid, 30N for the original),
+  # so the direction bins line up with the model's x/y axes, which a
+  # Cartesian FVCOM run applies u/v along.
+  crs: model
+  height: 10                # height above sea level of the deficit (m)
+  # 1 = element centroid only; 4 = mean of 4 points spread over the element
+  # (centroids of its 4 midpoint sub-triangles) - ~4x the flow-map cost.
+  samples_per_element: 4
+  # [lon_min, lon_max, lat_min, lat_max] to compute only the elements inside
+  # (the rest are set to 1) - for tests; null = every element.
+  subset_bbox: [3.5, 4.5, 53.0, 53.6]
+
+wind:
+  speed_step: 1      # m/s between speed bins
+  max_speed: 15      # m/s, exclusive upper bound on speed_step divisions
+  direction_step: 90 # degrees between direction bins
+  # Production runs: speed_step 0.25, max_speed 28, direction_step 2
+  # (config_present.yaml / config_future.yaml).
+
+turbines:
+  definition: generic      # generic | capacity_classes (old 3-turbine behaviour)
+  year: 2025               # only turbines with Year <= this; null = all
+  hub_clearance: 30        # generic hub height = D/2 + this (m)
+  max_specific_power: 700  # W/m2; implausible diameters above this get the typical one for their capacity
+  generic:
+    max_cp: 0.49
+    constant_ct: 0.8
+    ws_cutin: 3
+    ws_cutout: 25
+
+model:
+  # Blockage (slow-down upstream of turbines): null | selfsimilarity2020 |
+  # rathmann_scaled. Anything but null switches PyWake from PropagateDownwind
+  # to All2AllIterative - see README.md for its cost.
+  blockage: null
+  # Blockage models also give a slight speed-up beside/behind turbines;
+  # true keeps only the upstream slow-down.
+  blockage_upstream_only: false
+  # Chunk size (GB) PyWake splits the flow map into; peak memory per worker
+  # is roughly the turbine simulation (~9 GB for the full 2050 fleet) plus this.
+  flow_map_memory_GB: 1
+
+mask:
+  # run_mask_deficits.py: keep a wake at an element only if there's a turbine
+  # upwind of it (in a cone of half-width near_km + lateral_spread x distance)
+  # within max_distance_km, without the upwind path crossing more than
+  # max_land_crossing_km of land (anything outside the FVCOM mesh) in a row.
+  # The kept reduction tapers to zero over the last taper_km.
+  max_distance_km: 100
+  taper_km: 25
+  max_land_crossing_km: 10
+  lateral_spread: 0.15
+  near_km: 2
+  resolution_km: 1
+
+multiprocessing:
+  # Worker processes used to parallelise the direction loop for a single
+  # wind speed. When run via Slurm, --workers overrides this with
+  # $SLURM_CPUS_PER_TASK.
+  workers: 2

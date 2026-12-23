@@ -1,0 +1,113 @@
+Bootstrap: docker
+From: continuumio/miniconda3:23.5.2-0
+
+%files
+    environment.yml /opt/environment.yml
+    config.yaml      /opt/config.yaml
+    utils.py         /opt/utils.py
+    run_make_deficits.py  /opt/run_make_deficits.py
+    run_apply_deficits.py /opt/run_apply_deficits.py
+    run_assemble_partials.py /opt/run_assemble_partials.py
+    run_mask_deficits.py /opt/run_mask_deficits.py
+    definitions /opt/definitions
+    data        /opt/data
+    pywake      /opt/pywake
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libhdf5-serial-dev libnetcdf-dev wget git && \
+        rm -rf /var/lib/apt/lists/*
+    # %files copies whole directories including nested .git history (the IEA
+    # turbine repos and the vendored PyWake clone) - drop it, it's not needed
+    # at runtime and would otherwise add ~500MB to the image.
+    find /opt -name .git -type d -prune -exec rm -rf {} +
+    conda install -n base -c conda-forge mamba -y
+    cd /opt
+    # environment.yml's `pip: -e ./pywake/PyWake` installs py_wake into the new env
+    mamba env create -f environment.yml
+    mamba clean -afy
+    echo "source activate pywake" >> /etc/bash.bashrc
+
+%environment
+    export PATH=/opt/conda/envs/pywake/bin:$PATH
+    export CONDA_DEFAULT_ENV=pywake
+
+%runscript
+    exec python /opt/run_make_deficits.py "$@"
+
+%apprun make_deficits
+    cd /opt
+    exec python run_make_deficits.py "$@"
+
+%apphelp make_deficits
+    Compute PyWake wind-speed deficits on the FVCOM grid's elements, one
+    partial file per wind speed, and (for a full run without --speed-index)
+    assemble them into paths.grid_output_file.
+
+    Usage:
+        apptainer run --app make_deficits container.sif --config /opt/config.yaml
+
+    Slurm array usage (one task per wind speed, see slurm/array_make_deficits.sh):
+        apptainer run --app make_deficits container.sif \
+            --config /opt/config.yaml --speed-index $SLURM_ARRAY_TASK_ID
+        apptainer run --app assemble_partials container.sif --config /opt/config.yaml
+
+%apprun assemble_partials
+    cd /opt
+    exec python run_assemble_partials.py "$@"
+
+%apphelp assemble_partials
+    Assemble the per-speed partial files from make_deficits --speed-index
+    into a single, compact deficit(nele, spd, dir) netCDF (paths.grid_output_file).
+
+    Usage:
+        apptainer run --app assemble_partials container.sif --config /opt/config.yaml
+
+%apprun mask_deficits
+    cd /opt
+    exec python run_mask_deficits.py "$@"
+
+%apphelp mask_deficits
+    Remove the far-field and over-land wakes from an assembled deficit file
+    (config.yaml mask: section), writing paths.masked_output_file.
+
+    Usage:
+        apptainer run --app mask_deficits container.sif --config /opt/config.yaml
+
+%apprun apply_deficits
+    cd /opt
+    exec python run_apply_deficits.py "$@"
+
+%apphelp apply_deficits
+    Apply a wind-deficit netCDF (from assemble_partials) to an FVCOM
+    atmospheric forcing file - edit the file names in run_apply_deficits.py.
+
+%test
+    . /opt/conda/etc/profile.d/conda.sh
+    conda activate pywake
+    python -c "import py_wake, numpy, pandas, xarray, netCDF4, pyproj, yaml; print('pywake container OK')"
+
+%labels
+    Author ValMAS
+    Version 1.0
+    Description PyWake wind-deficit computation for the North Sea
+
+%help
+    Apps available in this container:
+
+      make_deficits     - compute the wind deficits on the FVCOM grid (config.yaml settings)
+      assemble_partials - assemble make_deficits partials into one netCDF
+      mask_deficits     - remove far-field and over-land wakes from the assembled file
+      apply_deficits    - apply the deficits to an FVCOM atmospheric forcing file
+
+    Run with:
+        apptainer run --app <app> container.sif [args...]
+
+    For app-specific help:
+        apptainer run --app <app> container.sif --help
+
+    data/ and definitions/ are baked into the image at /opt. To use different
+    turbine locations or definitions, bind-mount over them, e.g.:
+        apptainer run --app make_deficits \
+            --bind /scratch/my_data:/opt/data \
+            container.sif --config /opt/config.yaml

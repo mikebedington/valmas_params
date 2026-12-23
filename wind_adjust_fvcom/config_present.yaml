@@ -1,0 +1,70 @@
+# Production config: present-day fleet: turbines built in or before 2025 (5,273 turbines),
+# on the new FVCOM grid (data/new_restart_grid.nc: 148,877 elements, UTM 31N).
+#
+# Run on Olivia (see docs/how_to_run.md):
+#   slurm/submit_make_deficits.sh config_present.yaml pywake.sif
+# All paths are relative to the directory the scripts are run from (this one).
+
+paths:
+  turbine_locations: data/turbine_locations.csv
+  definitions_dir: definitions
+  # FVCOM grid the deficits are computed on (lonc/latc, nv, CoordinateProjection).
+  model_grid_file: data/new_restart_grid.nc
+  # One partial per wind speed, deficit(point, dir). Separate per scenario:
+  # partials refuse to mix runs with different settings.
+  partial_dir: partials/present_new_grid
+  # deficit(nele, spd, dir) assembled from the partials (raw, not masked).
+  grid_output_file: outputs/new_grid/present_deficit.nc
+  # The same with far-field and over-land wakes removed - the file to apply.
+  masked_output_file: outputs/new_grid/present_deficit_masked.nc
+
+points:
+  # 'model' = the grid's own CoordinateProjection (UTM 31N for the new grid),
+  # so the direction bins line up with the model's x/y axes. dir_offset in the
+  # output records the rotation from geographic north either way.
+  crs: model
+  height: 10                # m above sea level
+  samples_per_element: 4    # mean of 4 points over each element
+  subset_bbox: null         # every element
+
+wind:
+  speed_step: 0.25   # m/s -> bins 0, 0.25, ..., 27.75 (112 speeds)
+  max_speed: 28      # m/s, exclusive
+  direction_step: 2  # degrees -> 0, 2, ..., 358 (180 directions)
+
+turbines:
+  definition: generic
+  year: 2025               # only turbines with Year <= this
+  hub_clearance: 30
+  max_specific_power: 700
+  generic:
+    max_cp: 0.49
+    constant_ct: 0.8
+    ws_cutin: 3
+    ws_cutout: 25
+
+model:
+  blockage: null            # no blockage, as in the original-grid production run
+  blockage_upstream_only: false
+  flow_map_memory_GB: 1
+
+mask:
+  max_distance_km: 100
+  taper_km: 25
+  max_land_crossing_km: 10
+  lateral_spread: 0.15
+  near_km: 2
+  resolution_km: 1
+
+slurm:
+  # Resources per array task (one task per wind speed), read by
+  # slurm/submit_make_deficits.sh. Sized from ~375 s per direction for the 2025
+  # fleet on the new grid (laptop core) and ~3 GB per worker: 180 directions /
+  # 36 workers = 5 rounds, ~30 min.
+  cpus_per_task: 36
+  mem_per_cpu: 4G
+  time: '02:00:00'
+
+multiprocessing:
+  # Overridden by --workers ($SLURM_CPUS_PER_TASK) on the HPC.
+  workers: 1

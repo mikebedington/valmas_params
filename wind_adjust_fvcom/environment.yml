@@ -1,0 +1,25 @@
+name: pywake
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.12
+  - numpy
+  - scipy
+  - pandas
+  - xarray
+  - netcdf4
+  - h5netcdf
+  - openpyxl       # pandas.read_excel for the IEA turbine definition workbooks
+  - pyproj
+  - pyyaml
+  - autograd
+  - tqdm
+  - joblib
+  - pooch
+  - matplotlib
+  - ipython
+  - jupyterlab
+  - pip
+  - pip:
+      - -e ./pywake/PyWake
